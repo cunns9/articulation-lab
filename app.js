@@ -472,7 +472,18 @@ $("saveSessionBtn").onclick=()=>{
  persist();render();$("status").textContent="Session saved locally on this device.";
 };
 
+$("exportBtn").onclick=()=>{
+ const now=new Date(),day=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+ const data={app:"Articulation Lab",exportVersion:1,exportedAt:now.toISOString(),sessionCount:sessions.length,sessions,scripts};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+ const a=document.createElement("a");a.href=url;a.download=`articulation-sessions-${day}.json`;
+ document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),10000);
+ $("exportStatus").textContent=`Exported ${sessions.length} session${sessions.length===1?"":"s"} to ${a.download}.`;
+};
+
 function render(){
+ $("exportBtn").disabled=!sessions.length;
  $("sessionCount").textContent=`${sessions.length} saved session${sessions.length===1?"":"s"}`;
  const list=$("sessionList");list.innerHTML="";
  [...sessions].reverse().forEach((s,r)=>{
