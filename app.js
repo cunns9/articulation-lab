@@ -25,8 +25,62 @@ const esc=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const persist=()=>localStorage.setItem(KEY,JSON.stringify(sessions));
 const avg=s=>(Object.values(s).reduce((a,b)=>a+b,0)/4).toFixed(1);
 
-$("newPrompt").onclick=()=>{let a=promptBanks[$("goal").value];$("promptText").textContent=a[Math.floor(Math.random()*a.length)]};
-$("followup").onclick=()=>{$("promptText").textContent="Follow-up: "+followups[Math.floor(Math.random()*followups.length)]};
+$("newPrompt").onclick=()=>{stopScript();let a=promptBanks[$("goal").value];$("promptText").textContent=a[Math.floor(Math.random()*a.length)]};
+$("followup").onclick=()=>{stopScript();$("promptText").textContent="Follow-up: "+followups[Math.floor(Math.random()*followups.length)]};
+
+const SCRIPTS_KEY="articulationLabScriptsV1";
+let scripts=[]; try{scripts=JSON.parse(localStorage.getItem(SCRIPTS_KEY)||"[]")}catch{}
+let activeScript=null;
+const persistScripts=()=>localStorage.setItem(SCRIPTS_KEY,JSON.stringify(scripts));
+
+function renderScripts(selected=""){
+ const sel=$("scriptSelect");sel.innerHTML='<option value="">New script</option>';
+ scripts.forEach(s=>{const o=document.createElement("option");o.value=s.id;o.textContent=s.name;sel.appendChild(o)});
+ sel.value=selected;
+ $("scriptDelete").hidden=!selected;
+}
+function stopScript(){
+ activeScript=null;$("scriptStop").hidden=true;$("scriptResult").hidden=true;
+ $("scriptStatus").textContent="Scripts stay on this device.";
+}
+$("scriptSelect").onchange=()=>{
+ const s=scripts.find(x=>String(x.id)===$("scriptSelect").value);
+ $("scriptName").value=s?s.name:"";$("scriptText").value=s?s.text:"";
+ $("scriptDelete").hidden=!s;
+};
+$("scriptUse").onclick=()=>{
+ const text=$("scriptText").value.trim();
+ if(!text){$("scriptStatus").textContent="Paste a script first.";return}
+ const name=$("scriptName").value.trim()||"My script";
+ let s=scripts.find(x=>String(x.id)===$("scriptSelect").value);
+ if(s){s.name=name;s.text=text}else{s={id:Date.now(),name,text};scripts.push(s)}
+ persistScripts();renderScripts(String(s.id));
+ activeScript=s;$("scriptName").value=name;$("scriptStop").hidden=false;
+ $("promptText").textContent=`My script: ${name}`;
+ $("scriptStatus").textContent=`Saved. Your next recording will be compared with "${name}".`;
+};
+$("scriptStop").onclick=()=>{stopScript();$("newPrompt").click()};
+$("scriptDelete").onclick=()=>{
+ const id=$("scriptSelect").value;
+ scripts=scripts.filter(x=>String(x.id)!==id);persistScripts();renderScripts();
+ $("scriptName").value="";
+ // The text stays in the box, so a mistaken delete can be saved again.
+ const wasActive=activeScript&&String(activeScript.id)===id;
+ if(wasActive){stopScript();$("newPrompt").click()}
+ $("scriptStatus").textContent="Deleted. The text is still in the box if you want to save it again.";
+};
+function showScriptMatch(text){
+ if(!activeScript){$("scriptResult").hidden=true;return null}
+ const r=compareScript(activeScript.text,text);
+ $("scriptPercent").textContent=`${r.percent}%`;
+ $("scriptSummary").textContent=`${r.matched} of ${r.total} words · ${r.skipped} skipped · ${r.added} added · ${r.changed} changed`;
+ $("scriptDiff").innerHTML=r.ops.map(o=>o.type==="same"?esc(o.script)
+   :o.type==="changed"?`<span class="changed">${esc(o.script)} → ${esc(o.heard)}</span>`
+   :o.type==="skipped"?`<span class="skipped">${esc(o.script)}</span>`
+   :`<span class="added">+${esc(o.heard)}</span>`).join(" ");
+ $("scriptResult").hidden=false;
+ return r;
+}
 
 function chooseMime(){
  const candidates=[
@@ -82,6 +136,8 @@ function setupRecognition(){
    const all=(transcriptText+interim).trim();
    $("transcript").textContent=all||"Listening…";
    $("manualTranscript").value=all;
+   // The last words often arrive just after Stop, so analyze again to include the ending.
+   if(!recognizing&&blobUrl)analyze();
  };
  recognition.onend=()=>{if(recognizing){try{recognition.start()}catch{}}};
 }
@@ -198,7 +254,7 @@ function resetAnalysisDisplay(){
  $("deliveryLabel").textContent="Delivery";$("deliveryNote").textContent="Delivery feedback only uses audio signals when capture is reliable.";
  $("clarityLabel").textContent="Clarity";$("clarityNote").textContent="The analyzer distinguishes complete thoughts from grammatical fragments.";
  $("confidenceLabel").textContent="Analysis confidence";$("confidenceNote").textContent="Confidence will reflect the evidence available for this attempt.";
- $("retryBtn").disabled=true;
+ $("retryBtn").disabled=true;$("scriptResult").hidden=true;
 }
 
 function countFillers(text){
@@ -307,6 +363,7 @@ function pauseReliability(){
 function analyze(){
  const text=$("manualTranscript").value.trim();
  if(!text){$("status").textContent="Add a transcript first.";return null}
+ const script=showScriptMatch(text);
  const wc=words(text).length;
  const pace=Math.round(wc/(seconds?seconds/60:Math.max(wc/130,.5)));
  const fc=countFillers(text);
@@ -387,7 +444,7 @@ function analyze(){
  $("targetTitle").textContent=title;$("targetText").textContent=target;$("nextFocus").value=title;
  $("retryBtn").disabled=false;
 
- lastAnalysis={wc,pace,fc,units,groups,signals,avgUnit,pauseReliable:pr.reliable,pauseCount:pr.reliable?pauseDurations.length:null,avgPause,target};
+ lastAnalysis={wc,pace,fc,units,groups,signals,avgUnit,pauseReliable:pr.reliable,pauseCount:pr.reliable?pauseDurations.length:null,avgPause,target,script};
  return lastAnalysis;
 }
 $("analyzeBtn").onclick=analyze;
@@ -398,13 +455,19 @@ function scores(){return{clarity:+$("clarity").value,pacing:+$("pacing").value,c
 
 $("saveSessionBtn").onclick=()=>{
  const a=analyze()||{wc:0,pace:0,fc:0,units:[],groups:[],signals:{score:0},avgUnit:0,pauseReliable:false,pauseCount:null,avgPause:null,target:""};
+ const scriptInfo=activeScript&&a.script?{
+   scriptId:activeScript.id,scriptName:activeScript.name,
+   scriptRun:sessions.filter(s=>s.scriptId===activeScript.id).length+1,
+   scriptMatch:a.script.percent,scriptSkipped:a.script.skipped,scriptAdded:a.script.added,scriptChanged:a.script.changed
+ }:{};
  sessions.push({
+   ...scriptInfo,
    id:Date.now(),created:new Date().toISOString(),goal:$("goal").options[$("goal").selectedIndex].text,
    prompt:$("promptText").textContent,scores:scores(),notes:$("notes").value.trim(),next:$("nextFocus").value.trim(),
    duration:seconds,wordCount:a.wc,wpm:a.pace,fillers:a.fc,
    ideaCount:a.groups.length,mainIdeaCount:a.groups.length,thoughtUnitCount:a.units.length,
    autoStructure:a.signals.score,avgUnit:a.avgUnit,pauseReliable:a.pauseReliable,pauseCount:a.pauseCount,avgPause:a.avgPause,
-   coachTarget:a.target,transcript:$("manualTranscript").value.trim(),stage:"2.2"
+   coachTarget:a.target,transcript:$("manualTranscript").value.trim(),stage:"2.3"
  });
  persist();render();$("status").textContent="Session saved locally on this device.";
 };
@@ -418,6 +481,7 @@ function render(){
    const units=s.thoughtUnitCount;
    d.innerHTML=`<b>Session ${i} · ${esc(s.goal)}</b><br>
    <small>${new Date(s.created).toLocaleDateString()} · Avg ${avg(s.scores)}/10 · ${s.wpm||0} WPM · ${s.fillers||0} fillers${ideas!=null?` · ${ideas} main ideas`:""}${units!=null?` · ${units} thought units`:""}</small>
+   ${s.scriptName?`<p><small><b>${esc(s.scriptName)}</b> · run ${s.scriptRun} · ${s.scriptMatch}% script match</small></p>`:""}
    ${s.coachTarget?`<p><small><b>Coach target:</b> ${esc(s.coachTarget)}</small></p>`:""}`;
    list.appendChild(d);
  });
@@ -454,5 +518,6 @@ document.querySelectorAll(".mobile-nav button").forEach(b=>b.onclick=()=>documen
 
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 window.addEventListener("beforeunload",()=>{stopPauseMonitor();if(stream)stream.getTracks().forEach(t=>t.stop());if(blobUrl)URL.revokeObjectURL(blobUrl)});
+renderScripts();
 render();
 })();

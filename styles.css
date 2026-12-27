@@ -41,3 +41,11 @@ input[type=range]{padding:0;accent-color:var(--accent)}
   .mobile-nav button{flex:1;background:transparent;color:var(--ink);padding:8px}
   .metrics.four{grid-template-columns:repeat(2,1fr)}.coach,.controls,.sliders{grid-template-columns:1fr}
 }
+
+h3{font-size:.95rem;margin:0}.script-box{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.script-result{border:1px solid var(--line);background:#faf9f6;border-radius:16px;padding:15px;margin-bottom:18px}
+.script-result>b{font-size:1.9rem;margin-right:8px}.script-result>span{color:var(--muted);font-size:.85rem}
+.script-diff{line-height:1.9;margin-top:8px}
+.script-diff .skipped{color:var(--danger);text-decoration:line-through}
+.script-diff .added{color:var(--accent);font-weight:800}
+.script-diff .changed{background:#f7e3b5;border-radius:6px;padding:2px 5px}

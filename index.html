@@ -18,7 +18,7 @@
 <main class="shell">
   <header class="top">
     <div>
-      <div class="eyebrow">Articulation Lab · Stage 2.2</div>
+      <div class="eyebrow">Articulation Lab · Stage 2.3</div>
       <h1>Train the way you speak.</h1>
       <p class="lead">Record → analyze meaning and delivery separately → diagnose one target → start a clean new recording without refreshing.</p>
     </div>
@@ -63,6 +63,25 @@
         <button id="newPrompt">New prompt</button>
         <button class="soft" id="followup">Follow-up</button>
       </div>
+
+      <div class="script-box">
+        <h3>My script</h3>
+        <label>Saved scripts
+          <select id="scriptSelect"><option value="">New script</option></select>
+        </label>
+        <label>Name
+          <input id="scriptName" maxlength="60" placeholder="Example: 30-second pitch">
+        </label>
+        <label>Script
+          <textarea id="scriptText" placeholder="Paste or type what you plan to say."></textarea>
+        </label>
+        <div class="row">
+          <button id="scriptUse">Save + practice this</button>
+          <button id="scriptStop" class="soft" hidden>Stop using script</button>
+          <button id="scriptDelete" class="soft" hidden>Delete script</button>
+        </div>
+        <p class="status" id="scriptStatus">Scripts stay on this device.</p>
+      </div>
     </article>
 
     <article class="card">
@@ -96,6 +115,14 @@
 
     <article class="card" id="analysis">
       <h2>3. Speech intelligence</h2>
+
+      <div id="scriptResult" class="script-result" hidden>
+        <div class="section-label">SCRIPT MATCH</div>
+        <b id="scriptPercent">—</b>
+        <span id="scriptSummary"></span>
+        <div id="scriptDiff" class="script-diff"></div>
+        <p class="status">Changed words show your script → what the app heard. It could be a word you changed, or a word that wasn't recognized clearly.</p>
+      </div>
 
       <div class="section-label">MEANING / ORGANIZATION</div>
       <div class="metrics four">
@@ -180,6 +207,7 @@
     </article>
   </section>
 </main>
+<script src="./script-match.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
