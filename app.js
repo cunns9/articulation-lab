@@ -5,10 +5,11 @@ const KEY="articulationLabSessionsV3";
 
 let sessions=[]; try{sessions=JSON.parse(localStorage.getItem(KEY)||"[]")}catch{}
 let stream=null,recorder=null,chunks=[],blobUrl=null,seconds=0,timerId=null;
-let recognition=null,recognizing=false,transcriptText="";
+let recognition=null,recognizing=false,segments=[],pendingWords="",transcriptEdited=false;
+let recordedMode=null;
 let audioCtx=null,analyser=null,source=null,monitorId=null;
 let silenceStart=null,hasSpoken=false,pauseDurations=[],speechSamples=0,quietSamples=0;
-let attemptNumber=1,lastAnalysis=null;
+let attemptNumber=1,lastAnalysis=null,pauseCaptured=false;
 
 const promptBanks={
 conversation:["Tell me about something you recently learned and why it mattered to you.","Describe a conversation that changed your perspective.","What is something you wish people asked you about more often?"],
@@ -82,8 +83,20 @@ function showScriptMatch(text){
  return r;
 }
 
+const voiceOnly=()=>$("recordMode").value==="voice";
+function labelMode(){
+ $("cameraBtn").textContent=voiceOnly()?"Enable microphone":"Enable camera";
+ $("downloadBtn").textContent=(recordedMode||$("recordMode").value)==="voice"?"Save audio":"Save video";
+}
+$("recordMode").onchange=()=>{
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ $("cameraBtn").disabled=false;$("recordBtn").disabled=true;labelMode();
+ if(!blobUrl){$("preview").srcObject=null;$("previewState").textContent=voiceOnly()?"Microphone not enabled":"Camera not enabled"}
+ $("status").textContent=voiceOnly()?"Voice only: the camera stays off.":"Camera and microphone remain in your browser.";
+};
+
 function chooseMime(){
- const candidates=[
+ const candidates=voiceOnly()?["audio/mp4","audio/webm;codecs=opus","audio/webm"]:[
   "video/mp4;codecs=h264,aac","video/mp4","video/webm;codecs=vp8,opus","video/webm"
  ];
  if(!window.MediaRecorder)return null;
@@ -95,15 +108,15 @@ async function enableCamera(force=false){
  try{
    if(force&&stream){stream.getTracks().forEach(t=>t.stop());stream=null}
    if(!stream||stream.getTracks().some(t=>t.readyState==="ended")){
-     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:true});
+     stream=await navigator.mediaDevices.getUserMedia({video:voiceOnly()?false:{facingMode:"user"},audio:true});
    }
    await showLivePreview();
-   $("cameraBtn").disabled=true;$("cameraBtn").textContent="Camera ready";
+   $("cameraBtn").disabled=true;$("cameraBtn").textContent=voiceOnly()?"Microphone ready":"Camera ready";
    $("recordBtn").disabled=false;$("recordingState").textContent="Ready";
-   $("status").textContent="Live camera is ready.";
+   $("status").textContent=voiceOnly()?"Microphone is ready. The camera is off.":"Live camera is ready.";
  }catch(e){
-   $("status").textContent="Camera/microphone permission was not granted.";
-   $("previewState").textContent="Camera unavailable";
+   $("status").textContent=voiceOnly()?"Microphone permission was not granted.":"Camera/microphone permission was not granted. You can switch to Voice only.";
+   $("previewState").textContent=voiceOnly()?"Microphone unavailable":"Camera unavailable";
  }
 }
 $("cameraBtn").onclick=()=>enableCamera(true);
@@ -117,7 +130,7 @@ async function showLivePreview(){
  if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=null}
  v.controls=false;v.muted=true;
  v.srcObject=stream;
- $("previewState").textContent="LIVE";
+ $("previewState").textContent=voiceOnly()?"LIVE · VOICE ONLY":"LIVE";
  try{await v.play()}catch{}
  $("downloadBtn").disabled=true;
 }
@@ -132,21 +145,36 @@ function setupRecognition(){
      const t=e.results[i][0].transcript;
      if(e.results[i].isFinal)finalChunk+=t+" "; else interim+=t;
    }
-   if(finalChunk)transcriptText+=finalChunk;
-   const all=(transcriptText+interim).trim();
+   if(finalChunk.trim())segments.push(finalChunk.trim());
+   pendingWords=interim.trim();
+   if(transcriptEdited)return;
+   const all=heardSegments().join(" ");
    $("transcript").textContent=all||"Listening…";
    $("manualTranscript").value=all;
-   // The last words often arrive just after Stop, so analyze again to include the ending.
-   if(!recognizing&&blobUrl)analyze();
+   // The last words often arrive just after Stop, so finish again to include the ending.
+   if(!recognizing&&blobUrl)finishTranscript();
  };
- recognition.onend=()=>{if(recognizing){try{recognition.start()}catch{}}};
+ recognition.onend=()=>{
+   // Keep words that were heard but never confirmed before the recognizer stopped.
+   if(pendingWords){segments.push(pendingWords);pendingWords=""}
+   if(recognizing){try{recognition.start()}catch{}}};
 }
 setupRecognition();
+const heardSegments=()=>pendingWords?[...segments,pendingWords]:segments;
+function finishTranscript(){
+ const heard=heardSegments();
+ if(heard.length&&!transcriptEdited){
+   const text=activeScript?punctuateFromScript(activeScript.text,heard.join(" ")):punctuateFromPauses(heard);
+   $("manualTranscript").value=text;$("transcript").textContent=text;
+ }
+ analyze();
+}
 
 function startPauseMonitor(){
- pauseDurations=[];silenceStart=null;hasSpoken=false;speechSamples=0;quietSamples=0;
+ pauseDurations=[];silenceStart=null;hasSpoken=false;speechSamples=0;quietSamples=0;pauseCaptured=false;
  try{
    audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+   if(audioCtx.state==="suspended")audioCtx.resume().catch(()=>{});
    source=audioCtx.createMediaStreamSource(stream);
    analyser=audioCtx.createAnalyser();analyser.fftSize=1024;source.connect(analyser);
    const data=new Uint8Array(analyser.fftSize);
@@ -168,6 +196,7 @@ function startPauseMonitor(){
        if(hasSpoken&&silenceStart===null)silenceStart=now;
      }
    },100);
+   pauseCaptured=true;
  }catch{}
 }
 function stopPauseMonitor(){
@@ -183,19 +212,21 @@ async function startRecording(){
  // Always force the visible element back to LIVE before the recorder begins.
  await showLivePreview();
 
- chunks=[];transcriptText="";lastAnalysis=null;
+ chunks=[];segments=[];pendingWords="";transcriptEdited=false;lastAnalysis=null;
+ recordedMode=$("recordMode").value;$("recordMode").disabled=true;labelMode();
+ $("cameraBtn").textContent=voiceOnly()?"Microphone ready":"Camera ready";
  $("manualTranscript").value="";$("transcript").textContent="Listening…";
- $("recordingState").textContent="Recording";$("previewState").textContent="LIVE · RECORDING";
+ $("recordingState").textContent="Recording";$("previewState").textContent=voiceOnly()?"VOICE ONLY · RECORDING":"LIVE · RECORDING";
  $("newRecordingBtn").hidden=true;
 
  const mime=chooseMime();
  try{recorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream)}catch(e){
-   $("status").textContent="This browser could not start a recorder.";return;
+   $("recordMode").disabled=false;$("status").textContent="This browser could not start a recorder.";return;
  }
  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
  recorder.onstop=()=>{
-   stopPauseMonitor();
-   const type=recorder.mimeType||"video/webm";
+   stopPauseMonitor();$("recordMode").disabled=false;
+   const type=recorder.mimeType||(recordedMode==="voice"?"audio/webm":"video/webm");
    const blob=new Blob(chunks,{type});
    blobUrl=URL.createObjectURL(blob);
    const v=$("preview");
@@ -205,8 +236,8 @@ async function startRecording(){
    $("downloadBtn").disabled=false;$("stopBtn").disabled=true;
    $("recordBtn").disabled=true;$("newRecordingBtn").hidden=false;
    $("newRecordingBtn").textContent="New recording";
-   $("status").textContent="Recording complete. Use New recording for a fresh live camera feed, or analyze this attempt.";
-   analyze();
+   $("status").textContent="Recording complete. Use New recording to go again, or analyze this attempt.";
+   finishTranscript();
  };
  recorder.start();startPauseMonitor();
  seconds=0;$("timer").textContent="00:00";
@@ -223,7 +254,7 @@ $("stopBtn").onclick=()=>{
 $("downloadBtn").onclick=()=>{
  if(!blobUrl)return;
  const a=document.createElement("a");
- const ext=(recorder?.mimeType||"").includes("mp4")?"mp4":"webm";
+ const mp4=(recorder?.mimeType||"").includes("mp4"),ext=mp4?(recordedMode==="voice"?"m4a":"mp4"):"webm";
  a.href=blobUrl;a.download=`articulation-${new Date().toISOString().slice(0,10)}.${ext}`;a.click();
 };
 
@@ -234,13 +265,15 @@ async function prepareNewRecording(mode="new"){
  attemptNumber++;
  $("attemptLabel").textContent=`Recording ${attemptNumber}`;
  $("recordingState").textContent=mode==="retry"?"Retry ready":"New recording ready";
- seconds=0;$("timer").textContent="00:00";chunks=[];transcriptText="";
+ seconds=0;$("timer").textContent="00:00";chunks=[];segments=[];pendingWords="";transcriptEdited=false;
+ pauseCaptured=false;pauseDurations=[];speechSamples=0;quietSamples=0;recordedMode=null;labelMode();
+ if(stream)$("cameraBtn").textContent=voiceOnly()?"Microphone ready":"Camera ready";
  $("manualTranscript").value="";$("transcript").textContent="Fresh recording ready. Previous saved sessions are unchanged.";
  resetAnalysisDisplay();
  if(!stream||stream.getTracks().some(t=>t.readyState==="ended"))await enableCamera(true);
  else await showLivePreview();
- $("recordBtn").disabled=false;$("stopBtn").disabled=true;$("newRecordingBtn").hidden=true;
- $("status").textContent="Live camera restored. Start recording when ready.";
+ $("recordBtn").disabled=!stream;$("stopBtn").disabled=true;$("newRecordingBtn").hidden=true;
+ if(stream)$("status").textContent=voiceOnly()?"Microphone is ready. Start recording when ready.":"Live camera restored. Start recording when ready.";
 }
 $("newRecordingBtn").onclick=()=>prepareNewRecording("new");
 $("retryBtn").onclick=()=>prepareNewRecording("retry");
@@ -353,7 +386,7 @@ function structureSignals(groups,text){
 
 function pauseReliability(){
  const total=speechSamples+quietSamples;
- if(!audioCtx || total<40 || speechSamples<8)return {reliable:false,reason:"Unavailable",detail:"Insufficient audio timing data"};
+ if(!pauseCaptured || total<40 || speechSamples<8)return {reliable:false,reason:"Unavailable",detail:"Insufficient audio timing data"};
  const speechRatio=speechSamples/total;
  if(speechRatio<.08 || speechRatio>.97)return {reliable:false,reason:"Unavailable",detail:"Audio boundary signal was not reliable"};
  // Zero pauses can be valid only when there is a reasonable amount of speech/quiet evidence.
@@ -448,7 +481,7 @@ function analyze(){
  return lastAnalysis;
 }
 $("analyzeBtn").onclick=analyze;
-$("manualTranscript").oninput=()=>{$("transcript").textContent=$("manualTranscript").value||"Transcript will appear here."};
+$("manualTranscript").oninput=()=>{transcriptEdited=true;$("transcript").textContent=$("manualTranscript").value||"Transcript will appear here."};
 
 ["clarity","pacing","confidence","structure"].forEach(id=>$(id).oninput=()=>$(id+"Val").textContent=$(id).value);
 function scores(){return{clarity:+$("clarity").value,pacing:+$("pacing").value,confidence:+$("confidence").value,structure:+$("structure").value}}
@@ -464,10 +497,10 @@ $("saveSessionBtn").onclick=()=>{
    ...scriptInfo,
    id:Date.now(),created:new Date().toISOString(),goal:$("goal").options[$("goal").selectedIndex].text,
    prompt:$("promptText").textContent,scores:scores(),notes:$("notes").value.trim(),next:$("nextFocus").value.trim(),
-   duration:seconds,wordCount:a.wc,wpm:a.pace,fillers:a.fc,
+   duration:seconds,targetSeconds:+$("duration").value,recordMode:recordedMode,wordCount:a.wc,wpm:a.pace,fillers:a.fc,
    ideaCount:a.groups.length,mainIdeaCount:a.groups.length,thoughtUnitCount:a.units.length,
    autoStructure:a.signals.score,avgUnit:a.avgUnit,pauseReliable:a.pauseReliable,pauseCount:a.pauseCount,avgPause:a.avgPause,
-   coachTarget:a.target,transcript:$("manualTranscript").value.trim(),stage:"2.3"
+   coachTarget:a.target,transcript:$("manualTranscript").value.trim(),stage:"2.5"
  });
  persist();render();$("status").textContent="Session saved locally on this device.";
 };
@@ -482,6 +515,34 @@ $("exportBtn").onclick=()=>{
  $("exportStatus").textContent=`Exported ${sessions.length} session${sessions.length===1?"":"s"} to ${a.download}.`;
 };
 
+const NUMERIC=["duration","targetSeconds","wordCount","wpm","fillers","ideaCount","mainIdeaCount","thoughtUnitCount","autoStructure","avgUnit","pauseCount","avgPause","scriptId","scriptRun","scriptMatch","scriptSkipped","scriptAdded","scriptChanged"];
+function cleanSession(s){
+ if(!s||!Number.isFinite(s.id)||!s.scores||isNaN(Date.parse(s.created)))return null;
+ if(!["clarity","pacing","confidence","structure"].every(k=>Number.isFinite(s.scores[k])))return null;
+ const c={...s};
+ NUMERIC.forEach(k=>{if(c[k]!=null&&!Number.isFinite(c[k]))delete c[k]});
+ return c;
+}
+$("importBtn").onclick=()=>$("importFile").click();
+$("importFile").onchange=async()=>{
+ const file=$("importFile").files[0];if(!file)return;
+ try{
+   const data=JSON.parse(await file.text());
+   if(!Array.isArray(data.sessions))throw new Error("not an export");
+   const have=new Set(sessions.map(s=>s.id)),valid=data.sessions.map(cleanSession).filter(Boolean);
+   const fresh=valid.filter(s=>!have.has(s.id)&&have.add(s.id));
+   const names=new Set(scripts.map(s=>s.id));
+   const newScripts=(Array.isArray(data.scripts)?data.scripts:[]).filter(s=>s&&Number.isFinite(s.id)&&typeof s.name==="string"&&typeof s.text==="string"&&!names.has(s.id));
+   sessions=[...sessions,...fresh].sort((a,b)=>a.id-b.id);scripts=[...scripts,...newScripts];
+   persist();persistScripts();renderScripts($("scriptSelect").value);render();
+   const skipped=data.sessions.length-valid.length;
+   $("exportStatus").textContent=`Imported ${fresh.length} new session${fresh.length===1?"":"s"} and ${newScripts.length} script${newScripts.length===1?"":"s"}. ${valid.length-fresh.length} already here.${skipped?` ${skipped} could not be read.`:""}`;
+ }catch{
+   $("exportStatus").textContent="That file could not be imported. Choose a file made by Export sessions. Nothing was changed.";
+ }
+ $("importFile").value="";
+};
+
 function render(){
  $("exportBtn").disabled=!sessions.length;
  $("sessionCount").textContent=`${sessions.length} saved session${sessions.length===1?"":"s"}`;
@@ -492,6 +553,7 @@ function render(){
    const units=s.thoughtUnitCount;
    d.innerHTML=`<b>Session ${i} · ${esc(s.goal)}</b><br>
    <small>${new Date(s.created).toLocaleDateString()} · Avg ${avg(s.scores)}/10 · ${s.wpm||0} WPM · ${s.fillers||0} fillers${ideas!=null?` · ${ideas} main ideas`:""}${units!=null?` · ${units} thought units`:""}</small>
+   ${s.targetSeconds?`<p><small>${fmt(s.duration||0)} of ${fmt(s.targetSeconds)} target${s.recordMode?` · ${s.recordMode==="voice"?"voice only":"on camera"}`:""}</small></p>`:""}
    ${s.scriptName?`<p><small><b>${esc(s.scriptName)}</b> · run ${s.scriptRun} · ${s.scriptMatch}% script match</small></p>`:""}
    ${s.coachTarget?`<p><small><b>Coach target:</b> ${esc(s.coachTarget)}</small></p>`:""}`;
    list.appendChild(d);

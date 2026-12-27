@@ -1,4 +1,16 @@
-# Articulation Lab — Stage 2.2
+# Articulation Lab — Stage 2.5
+
+## New since Stage 2.2
+- **My script:** save scripts and see a word-by-word match score after each run (skipped, added and changed words).
+- **Punctuation:** borrowed from your script, or added from your pauses when there is no script.
+- **Voice only:** record without the camera. Camera stays the default.
+- **Export and import:** back up sessions, notes, transcripts and scripts in one file.
+- **Time vs target** and run numbers on saved sessions.
+- **Fixes:** the end of a recording is included in the analysis, pause data is read correctly, and "6:00" matches "6".
+
+All data stays in your browser unless you export it.
+
+# Stage 2.2 notes
 
 Stage 2.2 is a reliability and coaching-intelligence update based on desktop, iPhone, and independent-user testing.
 

@@ -18,7 +18,7 @@
 <main class="shell">
   <header class="top">
     <div>
-      <div class="eyebrow">Articulation Lab · Stage 2.4</div>
+      <div class="eyebrow">Articulation Lab · Stage 2.5</div>
       <h1>Train the way you speak.</h1>
       <p class="lead">Record → analyze meaning and delivery separately → diagnose one target → start a clean new recording without refreshing.</p>
     </div>
@@ -90,6 +90,13 @@
         <b id="attemptLabel">Recording 1</b>
         <span id="recordingState">Ready</span>
       </div>
+
+      <label>Record with
+        <select id="recordMode">
+          <option value="camera" selected>Camera</option>
+          <option value="voice">Voice only</option>
+        </select>
+      </label>
 
       <div class="video-box">
         <video id="preview" playsinline muted></video>
@@ -196,8 +203,10 @@
       </div>
       <div class="row">
         <button id="exportBtn" disabled>Export sessions</button>
+        <button id="importBtn" class="soft">Import sessions</button>
+        <input id="importFile" type="file" accept=".json,application/json" hidden>
       </div>
-      <p class="status" id="exportStatus">Downloads one file with your saved sessions, notes, transcripts and scripts. Videos are not included.</p>
+      <p class="status" id="exportStatus">Export downloads one file with your saved sessions, notes, transcripts and scripts. Recordings are not included. Import adds sessions from that file and keeps the ones already here.</p>
       <div id="sessionList" class="history"></div>
     </article>
 
